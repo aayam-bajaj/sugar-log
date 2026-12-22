@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Sugar log</title>
+<meta name="claude:search" content="A simple blood sugar tracker. Enter readings before and after breakfast, lunch and dinner, see them on a line chart and in a history table, and copy them to share with a doctor. Also called a glucose or diabetes diary.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* one column: today's entry, chart, history */
+:root{--bg:#f5f8f8;--card:#fff;--fg:#132426;--mut:#52686b;--line:#d5e0e1;--acc:#0b6e73;--on:#fff;--s1:#2a78d6;--s2:#c85a12;--warn:#a5231b;--warnbg:#fdecea}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1718;--card:#172123;--fg:#e8f0f0;--mut:#9db2b4;--line:#2c3c3e;--acc:#5cc3c6;--on:#06282a;--s1:#5a9fee;--s2:#e8823f;--warn:#ff9d94;--warnbg:#3a1a17;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1718;--card:#172123;--fg:#e8f0f0;--mut:#9db2b4;--line:#2c3c3e;--acc:#5cc3c6;--on:#06282a;--s1:#5a9fee;--s2:#e8823f;--warn:#ff9d94;--warnbg:#3a1a17;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:17px/1.45 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding-block:20px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:18px}
+h1{font-size:1.6rem;margin:0}h2{font-size:1.1rem;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-sizing:border-box;min-height:48px}
+button{cursor:pointer;padding:0 14px}button[aria-pressed="true"]{background:var(--acc);color:var(--on);border-color:var(--acc)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#date{width:100%;padding:0 12px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:auto 1fr 1fr;gap:10px;align-items:center}
+.grid span{color:var(--mut);font-size:.9rem;text-align:center}
+.grid b{font-weight:600}
+.grid input{width:100%;min-width:0;text-align:center;font-size:1.3rem;font-variant-numeric:tabular-nums}
+input.bad{border:2px solid var(--warn);color:var(--warn)}
+#status{margin:12px 0 0;color:var(--mut);font-size:.9rem;min-height:1.4em}
+#alert{margin:10px 0 0;padding:12px;border-radius:8px;background:var(--warnbg);color:var(--warn);font-weight:600}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.tabs button{padding:0 4px;font-size:.95rem}
+.key{display:flex;gap:18px;font-size:.9rem;color:var(--mut)}
+.key i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+svg{display:block;width:100%;height:auto}svg text{fill:var(--mut);font-size:12px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9rem;text-align:center}
+th,td{padding:8px 4px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mut);font-weight:600}
+td button{min-height:36px;padding:0 8px}
+td.bad{color:var(--warn);font-weight:700}
+#copy{width:100%;margin-top:12px}
+textarea{width:100%;box-sizing:border-box;margin-top:8px;font:13px monospace}
+summary{cursor:pointer}
+.set{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.set label{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.set input{width:6rem;text-align:center}
+small{color:var(--mut)}
+:root{color-scheme:light}body{margin:0}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Sugar log</h1>
+<section>
+  <h2 id="dayTitle">Today</h2>
+  <input type="date" id="date" aria-label="Date">
+  <div class="grid" id="grid"><span></span><span>Before (mg/dL)</span><span>After (mg/dL)</span></div>
+  <p id="status" role="status">Type a reading. It saves by itself.</p>
+  <div id="alert" role="alert" hidden></div>
+</section>
+<section>
+  <h2>Chart</h2>
+  <div class="tabs" id="tabs"></div>
+  <div class="tabs" id="ranges"></div>
+  <div class="key"><span><i style="background:var(--s1)"></i>Before</span><span><i style="background:var(--s2)"></i>After</span></div>
+  <div id="chart"></div>
+</section>
+<section>
+  <h2>History</h2>
+  <div id="history"></div>
+  <button id="copy" type="button">Copy readings to send to the doctor</button>
+  <textarea id="out" rows="6" readonly hidden></textarea>
+</section>
+<section>
+  <h2>Backup</h2>
+  <div class="set">
+    <button type="button" id="backup">Save a backup file</button>
+    <label>Restore from a backup<input type="file" id="restore" accept=".json" style="width:100%;padding:10px"></label>
+    <small>Save one every few weeks. It brings your readings back on a new phone or after clearing the browser.</small>
+  </div>
+</section>
+<section>
+  <details><summary>Target levels</summary>
+    <div class="set">
+      <label>Before meals, lowest<input type="number" id="lo" inputmode="numeric"></label>
+      <label>Before meals, highest<input type="number" id="hi" inputmode="numeric"></label>
+      <label>After meals, highest<input type="number" id="post" inputmode="numeric"></label>
+      <small>These start at common adult guide values (80 to 130 before meals, under 180 one to two hours after). Change them to what your doctor advises.</small>
+    </div>
+  </details>
+</section>
+<small>Readings are saved only on this phone or computer, in this browser. Clearing browser data erases them.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const MEALS=[["b","Breakfast"],["l","Lunch"],["d","Dinner"]];
+const KEY="sugar-log-v1";
+let data={days:{},t:{lo:80,hi:130,post:180}},canSave=true,meal="b",range=7;
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.days)data=s}catch(e){canSave=false}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data));canSave=true}catch(e){canSave=false}}
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const today=()=>iso(new Date());
+const nice=k=>new Date(k+"T12:00").toLocaleDateString("en-IN",{day:"numeric",month:"short"});
+const off=(k,v)=>k[1]==="1"?(v<data.t.lo||v>data.t.hi):v>data.t.post;
+let followToday=true;
+
+for(const [m,name] of MEALS){
+  const b=document.createElement("b");b.textContent=name;$("grid").append(b);
+  for(const n of ["1","2"]){
+    const i=document.createElement("input");
+    i.type="number";i.inputMode="numeric";i.id=m+n;i.min=20;i.max=600;i.placeholder="–";
+    i.setAttribute("aria-label",name+(n==="1"?" before":" after"));
+    i.addEventListener("change",()=>record(i));
+    $("grid").append(i);
+  }
+  const t=document.createElement("button");t.type="button";t.textContent=name;t.dataset.m=m;
+  t.onclick=()=>{meal=m;chart()};$("tabs").append(t);
+}
+for(const [days,label] of [[7,"7 days"],[30,"30 days"],[0,"All"]]){
+  const t=document.createElement("button");t.type="button";t.textContent=label;t.dataset.d=days;
+  t.onclick=()=>{range=days;chart()};$("ranges").append(t);
+}
+function record(i){
+  if(followToday){$("date").value=today()}
+  const k=$("date").value;if(!k)return;
+  const v=Math.round(Number(i.value));
+  $("alert").hidden=true;
+  if(i.value!==""&&(v<20||v>600)){i.classList.add("bad");$("status").textContent="Not saved. Enter a number from 20 to 600.";return}
+  const day=data.days[k]||{};
+  if(i.value==="")delete day[i.id];else day[i.id]=v;
+  if(Object.keys(day).length)data.days[k]=day;else delete data.days[k];
+  save();meal=i.id[0];
+  $("status").textContent=canSave?(i.value===""?"Removed.":"Saved "+v+" for "+nice(k)+"."):"Could not save. This browser is blocking storage.";
+  if(i.value!==""){
+    let msg="";
+    if(v<70)msg="Low sugar. Take 3 teaspoons of sugar or half a glass of fruit juice now, and check again in 15 minutes. If very drowsy, confused or unable to swallow, give nothing by mouth and call 112.";
+    else if(v>300)msg="Very high sugar. Check again with clean, dry hands and call your doctor today. If there is vomiting, breathlessness, confusion or unusual sleepiness, call 112.";
+    if(msg){$("alert").textContent=msg;$("alert").hidden=false}
+  }
+  mark();chart();history_();
+}
+function mark(){
+  for(const [m] of MEALS)for(const n of ["1","2"]){const i=$(m+n),v=data.days[$("date").value]?.[m+n];i.classList.toggle("bad",v!==undefined&&off(m+n,v))}
+}
+function show(){
+  const k=$("date").value,day=data.days[k]||{};
+  followToday=k===today();
+  $("dayTitle").textContent=followToday?"Today":"Readings for "+(k?nice(k):"");
+  for(const [m] of MEALS)for(const n of ["1","2"])$(m+n).value=day[m+n]??"";
+  $("alert").hidden=true;mark();
+}
+function chart(){
+  for(const b of $("tabs").children)b.setAttribute("aria-pressed",b.dataset.m===meal);
+  for(const b of $("ranges").children)b.setAttribute("aria-pressed",Number(b.dataset.d)===range);
+  const c=new Date();c.setDate(c.getDate()-range+1);const from=range?iso(c):"";
+  const keys=Object.keys(data.days).filter(k=>data.days[k][meal+"1"]!==undefined||data.days[k][meal+"2"]!==undefined).filter(k=>k>=from).sort();
+  if(!keys.length){$("chart").innerHTML="<p><small>No readings for this meal in this period.</small></p>";return}
+  const vals=keys.flatMap(k=>[data.days[k][meal+"1"],data.days[k][meal+"2"]]).filter(v=>v!==undefined);
+  const min=Math.floor(Math.min(60,...vals)/20)*20,max=Math.ceil(Math.max(200,...vals)/50)*50;
+  const W=340,H=220,L=32,R=12,T=12,B=26;
+  const x=i=>keys.length===1?(L+W-R)/2:L+8+i*(W-L-R-16)/(keys.length-1);
+  const y=v=>T+(max-v)*(H-T-B)/(max-min);
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sugar readings chart">`;
+  const step=max-min>300?100:50;
+  for(let v=Math.ceil(min/step)*step;v<=max;v+=step)s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
+  for(const [n,c] of [["1","var(--s1)"],["2","var(--s2)"]]){
+    const lim=n==="1"?data.t.hi:data.t.post;
+    if(lim>min&&lim<max)s+=`<line x1="${L}" x2="${W-R}" y1="${y(lim)}" y2="${y(lim)}" stroke-dasharray="4 4" style="stroke:${c};opacity:.6"/>`;
+    const p=keys.map((k,i)=>[x(i),data.days[k][meal+n],k]).filter(q=>q[1]!==undefined);
+    s+=`<polyline fill="none" stroke-width="2.5" style="stroke:${c}" points="${p.map(q=>q[0]+","+y(q[1])).join(" ")}"/>`;
+    for(const q of p)s+=`<circle cx="${q[0]}" cy="${y(q[1])}" r="${keys.length>45?2:4}" style="fill:${c}"><title>${nice(q[2])}: ${Number(q[1])}</title></circle>`;
+  }
+  const ticks=[...new Set([0,Math.floor((keys.length-1)/2),keys.length-1])];
+  for(const i of ticks){const a=keys.length===1?"middle":i===0?"start":i===keys.length-1?"end":"middle";s+=`<text x="${x(i)}" y="${H-6}" text-anchor="${a}">${nice(keys[i])}</text>`}
+  $("chart").innerHTML=s+"</svg><small>Dashed lines are the highest target before and after meals.</small>";
+}
+function history_(){
+  const keys=Object.keys(data.days).sort().reverse();
+  $("copy").hidden=!keys.length;
+  const h=$("history");h.textContent="";
+  if(!keys.length){h.innerHTML="<small>Past days will be listed here.</small>";return}
+  const wrap=document.createElement("div");wrap.className="scroll";
+  const tb=document.createElement("table");
+  tb.innerHTML="<tr><th rowspan=2>Date</th><th colspan=2>Breakfast</th><th colspan=2>Lunch</th><th colspan=2>Dinner</th></tr><tr>"+"<th>Bef.</th><th>Aft.</th>".repeat(3)+"</tr>";
+  for(const k of keys){
+    const r=tb.insertRow(),btn=document.createElement("button");
+    btn.type="button";btn.textContent=nice(k);btn.title="Edit this day";
+    btn.onclick=()=>{$("date").value=k;show();$("date").scrollIntoView({block:"center"})};
+    r.insertCell().append(btn);
+    for(const [m] of MEALS)for(const n of ["1","2"]){const c=r.insertCell(),v=data.days[k][m+n];c.textContent=v??"–";if(v!==undefined&&off(m+n,v))c.className="bad"}
+  }
+  wrap.append(tb);h.append(wrap);
+}
+$("copy").onclick=async()=>{
+  const text="Sugar readings (mg/dL), before / after\n"+Object.keys(data.days).sort().map(k=>k+"  "+MEALS.map(([m,n])=>n+" "+(data.days[k][m+"1"]??"-")+" / "+(data.days[k][m+"2"]??"-")).join(", ")).join("\n");
+  try{await navigator.clipboard.writeText(text);$("copy").textContent="Copied. Paste it in WhatsApp."}
+  catch(e){const o=$("out");o.hidden=false;o.value=text;o.select();$("copy").textContent="Press and hold the text below to copy"}
+};
+$("backup").onclick=()=>{
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
+  a.download="sugar-log-"+today()+".json";a.click();
+};
+$("restore").onchange=async e=>{
+  try{
+    const s=JSON.parse(await e.target.files[0].text());
+    const clean={};
+    for(const [k,day] of Object.entries(s.days)){
+      if(!/^\d{4}-\d\d-\d\d$/.test(k))continue;
+      for(const [m] of MEALS)for(const n of ["1","2"]){const v=day[m+n];if(typeof v==="number"&&v>=20&&v<=600)(clean[k]=clean[k]||{})[m+n]=v}
+    }
+    for(const k in clean)data.days[k]={...data.days[k],...clean[k]};
+    save();show();chart();history_();$("status").textContent=canSave?"Backup restored.":"Could not save. This browser is blocking storage.";
+  }catch(err){$("status").textContent="That file is not a sugar log backup."}
+  e.target.value="";$("status").scrollIntoView({block:"center"});
+};
+navigator.storage?.persist?.().catch(()=>{});
+load();
+for(const id of ["lo","hi","post"]){$(id).value=data.t[id];$(id).onchange=()=>{const v=Number($(id).value);if(v>0){data.t[id]=v;save()}else $(id).value=data.t[id];mark();chart();history_()}}
+$("date").value=today();$("date").onchange=show;
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&followToday&&$("date").value!==today()){$("date").value=today();show()}});
+show();chart();history_();
+</script>
+</body>
+</html>
